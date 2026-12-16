@@ -1,0 +1,47 @@
+name: Build GameLauncher APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: GameLauncher
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+          cache: "gradle"
+          cache-directories:
+            - GameLauncher/.gradle/caches
+            - GameLauncher/.gradle/wrapper
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x ./gradlew
+
+      - name: Build all modules (app & a05)
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gamelauncher-debug-apks
+          path: |
+            GameLauncher/app/build/outputs/apk/debug/*.apk
+            GameLauncher/a05/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
