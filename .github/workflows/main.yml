@@ -1,0 +1,65 @@
+name: Build Android APKs
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Auto Extract ZIP & Build APKs
+        run: |
+          # Mengekstrak file .zip jika ada di root repo
+          if ls *.zip 1> /dev/null 2>&1; then
+            echo "📦 Menemukan file ZIP, mengekstrak..."
+            unzip -o "*.zip"
+          fi
+
+          # Masuk ke folder GameLauncher jika hasil ekstrak berada di dalamnya
+          if [ -d "GameLauncher" ]; then
+            cd GameLauncher
+          fi
+
+          # Cek apakah file project Android sudah tersedia
+          if [ ! -f "settings.gradle.kts" ] && [ ! -f "settings.gradle" ]; then
+            echo "❌ ERROR: File project Android tidak ditemukan!"
+            ls -la
+            exit 1
+          fi
+
+          # Jalankan build menggunakan gradlew atau gradle bawaan server
+          if [ -f "gradlew" ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug
+          else
+            echo "⚠️ File gradlew tidak ada di ZIP, menggunakan Gradle bawaan runner..."
+            gradle assembleDebug
+          fi
+
+      - name: Upload App APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameLauncher-app-debug
+          path: "**/app/build/outputs/apk/debug/*.apk"
+          if-no-files-found: error
+
+      - name: Upload A05 Performance APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameLauncher-a05-debug
+          path: "**/a05/build/outputs/apk/debug/*.apk"
+          if-no-files-found: error
