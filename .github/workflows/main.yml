@@ -1,0 +1,92 @@
+name: Build Android APKs
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Auto Extract ZIP, Patch Code & Build APKs
+        run: |
+          # 1. Mengekstrak file .zip jika ada di root repo
+          if ls *.zip 1> /dev/null 2>&1; then
+            echo "📦 Menemukan file ZIP, mengekstrak..."
+            unzip -o "*.zip"
+          fi
+
+          # 2. Masuk ke folder GameLauncher
+          if [ -d "GameLauncher" ]; then
+            cd GameLauncher
+          fi
+
+          # 3. Auto-fix Unresolved reference METADATA_* di DynamicIslandService.kt
+          TARGET_FILE="app/src/main/java/com/gamelauncher/DynamicIslandService.kt"
+          LISTENER_FILE="app/src/main/java/com/gamelauncher/MusicIslandListener.kt"
+          if [ -f "$TARGET_FILE" ]; then
+            echo "🛠️ Memperbaiki referensi METADATA_* di DynamicIslandService.kt..."
+            python3 -c '
+          import pathlib
+
+          target = pathlib.Path("app/src/main/java/com/gamelauncher/DynamicIslandService.kt")
+          listener = pathlib.Path("app/src/main/java/com/gamelauncher/MusicIslandListener.kt")
+          code = target.read_text()
+          listener_code = listener.read_text() if listener.exists() else ""
+
+          # Cek jika konstanta ada di MusicIslandListener
+          if "METADATA_TITLE" in listener_code:
+              inject = "\nimport com.gamelauncher.MusicIslandListener.Companion.METADATA_TITLE\nimport com.gamelauncher.MusicIslandListener.Companion.METADATA_ARTIST\nimport com.gamelauncher.MusicIslandListener.Companion.METADATA_DURATION\n"
+              if "object MusicIslandListener" in listener_code:
+                  inject = inject.replace(".Companion.", ".")
+          else:
+              inject = "\nprivate const val METADATA_TITLE = \"title\"\nprivate const val METADATA_ARTIST = \"artist\"\nprivate const val METADATA_DURATION = \"duration\"\n"
+
+          if "METADATA_TITLE =" not in code and "import com.gamelauncher.MusicIslandListener" not in code:
+              lines = code.splitlines()
+              for i, line in enumerate(lines):
+                  if line.startswith("package "):
+                      lines.insert(i + 1, inject)
+                      break
+              target.write_text("\n".join(lines))
+          '
+          fi
+
+          # 4. Generate gradlew sesuai versi di gradle-wrapper.properties
+          if [ ! -f "gradlew" ]; then
+            echo "🔧 Membuat ulang gradlew sesuai versi project..."
+            WRAPPER_VER=$(grep -oP 'gradle-\K[0-9.]+' gradle/wrapper/gradle-wrapper.properties || echo "8.5")
+            gradle wrapper --gradle-version "$WRAPPER_VER" --no-daemon
+          fi
+
+          # 5. Jalankan build APK
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload App APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameLauncher-app-debug
+          path: "**/app/build/outputs/apk/debug/*.apk"
+          if-no-files-found: error
+
+      - name: Upload A05 Performance APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameLauncher-a05-debug
+          path: "**/a05/build/outputs/apk/debug/*.apk"
+          if-no-files-found: error
+
