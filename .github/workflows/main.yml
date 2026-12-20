@@ -1,0 +1,126 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Siapkan folder proyek (root repo atau dari ZIP)
+        run: |
+          set -e
+          DIR=""
+          if [ -f settings.gradle.kts ] || [ -f settings.gradle ]; then
+            echo "Proyek ditemukan langsung di root repo."
+            DIR="."
+          else
+            echo "settings.gradle.kts tidak ada di root, mencari ZIP proyek..."
+            ZIP=""
+            BEST=-1
+            for f in *.zip; do
+              [ -e "$f" ] || continue
+              if unzip -Z1 "$f" | grep -qE '(^|/)settings\.gradle(\.kts)?$'; then
+                T=$(git log -1 --format=%ct -- "$f" 2>/dev/null || echo 0)
+                SCORE=$(( ${T:-0} * 2 ))
+                case "$f" in *fixed*) SCORE=$(( SCORE + 1 ));; esac
+                if [ "$SCORE" -gt "$BEST" ]; then
+                  BEST=$SCORE
+                  ZIP="$f"
+                fi
+              fi
+            done
+
+            if [ -z "$ZIP" ]; then
+              echo "::error::Tidak ada proyek Gradle di root repo maupun di dalam file ZIP. Upload ZIP proyek lengkap (yang berisi settings.gradle.kts) atau isi hasil ekstraknya ke root repo."
+              ls -la
+              exit 1
+            fi
+
+            echo "Memakai ZIP: $ZIP"
+            rm -rf build_src
+            mkdir build_src
+            unzip -q "$ZIP" -d build_src
+
+            SETTINGS=$(find build_src -maxdepth 3 -not -path '*/__MACOSX/*' \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) | head -n 1)
+            if [ -z "$SETTINGS" ]; then
+              echo "::error::settings.gradle.kts tidak ditemukan setelah ZIP diekstrak."
+              find build_src -maxdepth 3
+              exit 1
+            fi
+            DIR=$(dirname "$SETTINGS")
+          fi
+          echo "Folder proyek: $DIR"
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+
+          # Versi Gradle mengikuti gradle-wrapper.properties proyek (cadangan: 8.7)
+          GV=""
+          if [ -f "$DIR/gradle/wrapper/gradle-wrapper.properties" ]; then
+            GV=$(sed -n 's#.*distributions/gradle-\([0-9][0-9.]*\)-\(bin\|all\)\.zip.*#\1#p' "$DIR/gradle/wrapper/gradle-wrapper.properties" | head -n 1)
+          fi
+          [ -n "$GV" ] || GV="8.7"
+          echo "Versi Gradle: $GV"
+          echo "GRADLE_VERSION=$GV" >> "$GITHUB_ENV"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Pulihkan debug.keystore (tanda tangan tetap antar build)
+        uses: actions/cache@v4
+        with:
+          path: .ci-keystore
+          key: debug-keystore-v1
+
+      - name: Siapkan debug.keystore bila belum ada di proyek
+        run: |
+          set -e
+          mkdir -p .ci-keystore
+          if [ ! -d "$PROJECT_DIR/app" ]; then
+            echo "Tidak ada modul app/, lewati."
+            exit 0
+          fi
+          KS="$PROJECT_DIR/app/debug.keystore"
+          if [ -f "$KS" ]; then
+            echo "debug.keystore sudah ada di proyek, dipakai apa adanya."
+            exit 0
+          fi
+          if [ ! -f .ci-keystore/debug.keystore ]; then
+            echo "Membuat debug.keystore baru..."
+            keytool -genkeypair -keystore .ci-keystore/debug.keystore \
+              -storepass android -keypass android -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          else
+            echo "debug.keystore dipulihkan dari cache."
+          fi
+          cp .ci-keystore/debug.keystore "$KS"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Build Debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameLauncher-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
