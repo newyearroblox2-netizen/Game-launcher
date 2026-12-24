@@ -1,0 +1,131 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare project
+        id: proj
+        run: |
+          DIR=""
+          for f in $(find . -maxdepth 4 -type f \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) -not -path './.git/*' | sort); do
+            d=$(dirname "$f")
+            if grep -rqs "com.a05.temprootmanager" "$d/app" 2>/dev/null; then
+              DIR="$d"
+              break
+            fi
+          done
+          if [ -z "$DIR" ]; then
+            echo "Proyek tidak ada di repo, membuat dari paket bawaan workflow."
+            mkdir -p A05TempRootManager
+            base64 -d <<'PAYLOAD' | tar xz -C A05TempRootManager
+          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
+          aqu2av9r7d8lz8HeAFAAAA==
+          PAYLOAD
+            DIR="./A05TempRootManager"
+          fi
+          echo "Gradle project: $DIR"
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Accept licenses and install SDK packages
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::warning::sdkmanager tidak ditemukan, lanjut dengan SDK bawaan runner."
+            exit 0
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" || echo "::warning::Install SDK dilewati, memakai paket bawaan runner."
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build debug APK
+        run: gradle -p "${{ steps.proj.outputs.dir }}" assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: A05-TempRootManager-debug
+          path: ${{ steps.proj.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
